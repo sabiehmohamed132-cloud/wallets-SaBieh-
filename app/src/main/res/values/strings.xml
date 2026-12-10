@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SaBieh Work</string>
+    <string name="app_subtitle">دفتر الشغل والدخل والمصروفات</string>
+    <string name="offline_badge">يعمل بدون إنترنت</string>
+
+    <string name="nav_work">الشغل</string>
+    <string name="nav_money">الحركات</string>
+    <string name="nav_reminders">التذكيرات</string>
+    <string name="nav_debts">الديون</string>
+    <string name="nav_reports">التقارير</string>
+
+    <string name="period_week">أسبوعي</string>
+    <string name="period_month">شهري</string>
+    <string name="period_year">سنوي</string>
+    <string name="current_period">الفترة الحالية</string>
+
+    <string name="save_status_ready">✓ البيانات محفوظة تلقائياً على الجهاز</string>
+    <string name="overtime_rule_note">أول 9 ساعات = 300 جنيه. بعدها الإضافي = 46 جنيه للساعة. إكمال 6 ساعات ونصف إضافي بالضبط = 300 جنيه للفترة الثانية، وإكمال الفترتين = 600 جنيه.</string>
+</resources>

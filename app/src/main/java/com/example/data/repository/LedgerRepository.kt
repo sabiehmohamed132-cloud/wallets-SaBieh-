@@ -1,0 +1,293 @@
+package com.example.data.repository
+
+import com.example.data.local.AppDao
+import com.example.data.model.DebtEntity
+import com.example.data.model.MoneyTxEntity
+import com.example.data.model.ReminderEntity
+import com.example.data.model.WorkCalculator
+import com.example.data.model.WorkRecordEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+data class ImportResult(
+    val addedWork: Int,
+    val addedTx: Int,
+    val addedReminders: Int,
+    val addedDebts: Int
+)
+
+class LedgerRepository(private val dao: AppDao) {
+    val workRecords: Flow<List<WorkRecordEntity>> = dao.observeWorkRecords()
+    val transactions: Flow<List<MoneyTxEntity>> = dao.observeTransactions()
+    val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
+    val debts: Flow<List<DebtEntity>> = dao.observeDebts()
+
+    suspend fun upsertWorkRecord(record: WorkRecordEntity) = dao.upsertWorkRecord(record)
+    suspend fun deleteWorkRecord(id: String) = dao.deleteWorkRecord(id)
+
+    suspend fun upsertTransaction(tx: MoneyTxEntity) = dao.upsertTransaction(tx)
+    suspend fun deleteTransaction(id: String) = dao.deleteTransaction(id)
+
+    suspend fun upsertReminder(reminder: ReminderEntity) = dao.upsertReminder(reminder)
+    suspend fun deleteReminder(id: String) = dao.deleteReminder(id)
+
+    suspend fun upsertDebt(debt: DebtEntity) = dao.upsertDebt(debt)
+    suspend fun deleteDebt(id: String) = dao.deleteDebt(id)
+
+    suspend fun clearAll() {
+        dao.clearWorkRecords()
+        dao.clearTransactions()
+        dao.clearReminders()
+        dao.clearDebts()
+    }
+
+    suspend fun exportWorkCsvAll(): String = buildWorkCsv(workRecords.first())
+
+    suspend fun exportMoneyCsvAll(): String = buildMoneyCsv(transactions.first())
+
+    fun buildWorkCsv(records: List<WorkRecordEntity>): String {
+        val header = listOf(
+            "Date", "Day", "Start", "End", "Hours", "Overtime",
+            "Pay", "Expenses", "Advances", "Expense details", "Note"
+        )
+        val rows = mutableListOf(header)
+        records.forEach { r ->
+            val c = WorkCalculator.calculate(r)
+            rows.add(
+                listOf(
+                    r.date,
+                    WorkCalculator.arabicDayName(r.date),
+                    r.start,
+                    r.end,
+                    WorkCalculator.formatHours(c.totalMinutes),
+                    WorkCalculator.formatHours(c.extraMinutes),
+                    String.format(Locale.US, "%.2f", c.pay),
+                    String.format(Locale.US, "%.2f", r.expenses),
+                    String.format(Locale.US, "%.2f", r.advance),
+                    r.expenseNote,
+                    r.note
+                )
+            )
+        }
+        return "\uFEFF" + rows.joinToString("\r\n") { row ->
+            row.joinToString(",") { cell ->
+                "\"" + cell.replace("\"", "\"\"") + "\""
+            }
+        }
+    }
+
+    fun buildMoneyCsv(txs: List<MoneyTxEntity>): String {
+        val header = listOf("Date", "Day", "Type", "Category", "Amount", "Note")
+        val rows = mutableListOf(header)
+        txs.forEach { t ->
+            rows.add(
+                listOf(
+                    t.date,
+                    WorkCalculator.arabicDayName(t.date),
+                    if (t.type == "in") "Income" else "Expense",
+                    t.category,
+                    String.format(Locale.US, "%.2f", t.amount),
+                    t.note
+                )
+            )
+        }
+        return "\uFEFF" + rows.joinToString("\r\n") { row ->
+            row.joinToString(",") { cell ->
+                "\"" + cell.replace("\"", "\"\"") + "\""
+            }
+        }
+    }
+
+    suspend fun buildBackupJson(): String {
+        val recs = workRecords.first()
+        val txs = transactions.first()
+        val rems = reminders.first()
+        val dts = debts.first()
+
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date())
+
+        val root = JSONObject().apply {
+            put("app", "SaBieh Work")
+            put("version", 3)
+            put("exportedAt", iso)
+            put("records", JSONArray().apply {
+                recs.forEach { r ->
+                    put(JSONObject().apply {
+                        put("id", r.id)
+                        put("date", r.date)
+                        put("start", r.start)
+                        put("end", r.end)
+                        put("expenses", r.expenses)
+                        put("advance", r.advance)
+                        put("expenseNote", r.expenseNote)
+                        put("note", r.note)
+                    })
+                }
+            })
+            put("txs", JSONArray().apply {
+                txs.forEach { t ->
+                    put(JSONObject().apply {
+                        put("id", t.id)
+                        put("type", t.type)
+                        put("date", t.date)
+                        put("amount", t.amount)
+                        put("cat", t.category)
+                        put("note", t.note)
+                    })
+                }
+            })
+            put("rem", JSONArray().apply {
+                rems.forEach { r ->
+                    put(JSONObject().apply {
+                        put("id", r.id)
+                        put("name", r.name)
+                        put("amount", r.amount)
+                        put("day", r.dayOfMonth)
+                        if (!r.paidMonthKey.isNullOrBlank()) put("paid", r.paidMonthKey)
+                    })
+                }
+            })
+            put("debts", JSONArray().apply {
+                dts.forEach { d ->
+                    put(JSONObject().apply {
+                        put("id", d.id)
+                        put("dir", d.dir)
+                        put("who", d.who)
+                        put("total", d.total)
+                        put("due", d.dueDate)
+                        put("note", d.note)
+                        put("pay", runCatching { JSONArray(d.paymentsJson) }.getOrDefault(JSONArray()))
+                    })
+                }
+            })
+        }
+        return root.toString(2)
+    }
+
+    suspend fun importBackupJson(rawJson: String): ImportResult {
+        val trimmed = rawJson.trim()
+        val recordsArr: JSONArray
+        var txsArr = JSONArray()
+        var remArr = JSONArray()
+        var debtsArr = JSONArray()
+
+        if (trimmed.startsWith("[")) {
+            recordsArr = JSONArray(trimmed)
+        } else {
+            val obj = JSONObject(trimmed)
+            recordsArr = obj.optJSONArray("records") ?: throw IllegalArgumentException("Invalid backup")
+            txsArr = obj.optJSONArray("txs") ?: JSONArray()
+            remArr = obj.optJSONArray("rem") ?: JSONArray()
+            debtsArr = obj.optJSONArray("debts") ?: JSONArray()
+        }
+
+        val existingRecIds = workRecords.first().map { it.id }.toSet()
+        val existingTxIds = transactions.first().map { it.id }.toSet()
+        val existingRemIds = reminders.first().map { it.id }.toSet()
+        val existingDebtIds = debts.first().map { it.id }.toSet()
+
+        val now = System.currentTimeMillis()
+        val newRecords = mutableListOf<WorkRecordEntity>()
+        for (i in 0 until recordsArr.length()) {
+            val item = recordsArr.optJSONObject(i) ?: continue
+            val rawId = item.optString("id", "").ifBlank { "restored-$now-$i" }
+            if (rawId in existingRecIds) continue
+            val date = item.optString("date", "")
+            val start = item.optString("start", "08:30")
+            val end = item.optString("end", "17:30")
+            if (date.isBlank()) continue
+            newRecords.add(
+                WorkRecordEntity(
+                    id = rawId,
+                    date = date,
+                    start = start,
+                    end = end,
+                    expenses = item.optDouble("expenses", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    advance = item.optDouble("advance", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    expenseNote = item.optString("expenseNote", ""),
+                    note = item.optString("note", "")
+                )
+            )
+        }
+
+        val newTxs = mutableListOf<MoneyTxEntity>()
+        for (i in 0 until txsArr.length()) {
+            val item = txsArr.optJSONObject(i) ?: continue
+            val rawId = item.optString("id", "").ifBlank { "rt-$now-$i" }
+            if (rawId in existingTxIds) continue
+            val date = item.optString("date", "")
+            if (date.isBlank()) continue
+            newTxs.add(
+                MoneyTxEntity(
+                    id = rawId,
+                    type = if (item.optString("type", "out") == "in") "in" else "out",
+                    date = date,
+                    amount = item.optDouble("amount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    category = item.optString("cat", item.optString("category", "أخرى")),
+                    note = item.optString("note", "")
+                )
+            )
+        }
+
+        val newRems = mutableListOf<ReminderEntity>()
+        for (i in 0 until remArr.length()) {
+            val item = remArr.optJSONObject(i) ?: continue
+            val rawId = item.optString("id", "").ifBlank { "rrem-$now-$i" }
+            if (rawId in existingRemIds) continue
+            val name = item.optString("name", "").trim()
+            if (name.isBlank()) continue
+            val day = item.optInt("day", item.optInt("dayOfMonth", 1)).coerceIn(1, 31)
+            val paid = item.optString("paid", "").takeIf { it.isNotBlank() && it != "null" }
+            newRems.add(
+                ReminderEntity(
+                    id = rawId,
+                    name = name,
+                    amount = item.optDouble("amount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    dayOfMonth = day,
+                    paidMonthKey = paid
+                )
+            )
+        }
+
+        val newDebts = mutableListOf<DebtEntity>()
+        for (i in 0 until debtsArr.length()) {
+            val item = debtsArr.optJSONObject(i) ?: continue
+            val rawId = item.optString("id", "").ifBlank { "rdt-$now-$i" }
+            if (rawId in existingDebtIds) continue
+            val who = item.optString("who", "").trim()
+            if (who.isBlank()) continue
+            val payArr = item.optJSONArray("pay") ?: JSONArray()
+            newDebts.add(
+                DebtEntity(
+                    id = rawId,
+                    dir = if (item.optString("dir", "owe") == "due") "due" else "owe",
+                    who = who,
+                    total = item.optDouble("total", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    dueDate = item.optString("due", ""),
+                    note = item.optString("note", ""),
+                    paymentsJson = payArr.toString()
+                )
+            )
+        }
+
+        if (newRecords.isNotEmpty()) dao.insertWorkRecords(newRecords)
+        if (newTxs.isNotEmpty()) dao.insertTransactions(newTxs)
+        if (newRems.isNotEmpty()) dao.insertReminders(newRems)
+        if (newDebts.isNotEmpty()) dao.insertDebts(newDebts)
+
+        return ImportResult(
+            addedWork = newRecords.size,
+            addedTx = newTxs.size,
+            addedReminders = newRems.size,
+            addedDebts = newDebts.size
+        )
+    }
+}

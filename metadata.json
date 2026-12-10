@@ -1,0 +1,6 @@
+{
+  "name": "SaBieh Work",
+  "description": "دفتر الشغل والدخل والمصروفات والديون والتذكيرات الشهرية — يعمل بدون إنترنت",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
