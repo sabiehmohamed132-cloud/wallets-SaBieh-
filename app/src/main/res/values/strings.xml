@@ -8,6 +8,7 @@
     <string name="nav_money">الحركات</string>
     <string name="nav_reminders">التذكيرات</string>
     <string name="nav_debts">الديون</string>
+    <string name="nav_notes">الملاحظات</string>
     <string name="nav_reports">التقارير</string>
 
     <string name="period_week">أسبوعي</string>

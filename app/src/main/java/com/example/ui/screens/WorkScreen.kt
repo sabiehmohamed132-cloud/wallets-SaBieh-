@@ -143,6 +143,47 @@ fun WorkScreen(
                     onClick = onOpenReminders
                 )
             }
+        } else {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenReminders)
+                        .testTag("open_reminders_card"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = c.cardTop,
+                    border = BorderStroke(1.dp, c.border)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Alarm,
+                                contentDescription = "التذكيرات",
+                                tint = c.gold,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "⏰ التذكيرات (إيجار، جمعية...)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = c.textPrimary
+                            )
+                        }
+                        Text(
+                            text = if (uiState.reminders.isEmpty()) "إضافة" else "${uiState.reminders.size} مسجّل ←",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = c.gold
+                        )
+                    }
+                }
+            }
         }
 
         item {

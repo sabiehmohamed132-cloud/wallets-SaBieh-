@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.AppDao
 import com.example.data.model.DebtEntity
 import com.example.data.model.MoneyTxEntity
+import com.example.data.model.NoteEntity
 import com.example.data.model.ReminderEntity
 import com.example.data.model.WorkCalculator
 import com.example.data.model.WorkRecordEntity
@@ -19,7 +20,8 @@ data class ImportResult(
     val addedWork: Int,
     val addedTx: Int,
     val addedReminders: Int,
-    val addedDebts: Int
+    val addedDebts: Int,
+    val addedNotes: Int = 0
 )
 
 class LedgerRepository(private val dao: AppDao) {
@@ -27,6 +29,7 @@ class LedgerRepository(private val dao: AppDao) {
     val transactions: Flow<List<MoneyTxEntity>> = dao.observeTransactions()
     val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
     val debts: Flow<List<DebtEntity>> = dao.observeDebts()
+    val notes: Flow<List<NoteEntity>> = dao.observeNotes()
 
     suspend fun upsertWorkRecord(record: WorkRecordEntity) = dao.upsertWorkRecord(record)
     suspend fun deleteWorkRecord(id: String) = dao.deleteWorkRecord(id)
@@ -40,11 +43,15 @@ class LedgerRepository(private val dao: AppDao) {
     suspend fun upsertDebt(debt: DebtEntity) = dao.upsertDebt(debt)
     suspend fun deleteDebt(id: String) = dao.deleteDebt(id)
 
+    suspend fun upsertNote(note: NoteEntity) = dao.upsertNote(note)
+    suspend fun deleteNote(id: String) = dao.deleteNote(id)
+
     suspend fun clearAll() {
         dao.clearWorkRecords()
         dao.clearTransactions()
         dao.clearReminders()
         dao.clearDebts()
+        dao.clearNotes()
     }
 
     suspend fun exportWorkCsvAll(): String = buildWorkCsv(workRecords.first())
@@ -109,6 +116,7 @@ class LedgerRepository(private val dao: AppDao) {
         val txs = transactions.first()
         val rems = reminders.first()
         val dts = debts.first()
+        val nts = notes.first()
 
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -168,6 +176,20 @@ class LedgerRepository(private val dao: AppDao) {
                     })
                 }
             })
+            put("notes", JSONArray().apply {
+                nts.forEach { n ->
+                    put(JSONObject().apply {
+                        put("id", n.id)
+                        put("title", n.title)
+                        put("type", n.type)
+                        put("html", n.html)
+                        put("items", runCatching { JSONArray(n.itemsJson) }.getOrDefault(JSONArray()))
+                        put("color", n.color)
+                        put("pin", n.pin)
+                        put("ts", n.ts)
+                    })
+                }
+            })
         }
         return root.toString(2)
     }
@@ -178,6 +200,7 @@ class LedgerRepository(private val dao: AppDao) {
         var txsArr = JSONArray()
         var remArr = JSONArray()
         var debtsArr = JSONArray()
+        var notesArr = JSONArray()
 
         if (trimmed.startsWith("[")) {
             recordsArr = JSONArray(trimmed)
@@ -187,12 +210,14 @@ class LedgerRepository(private val dao: AppDao) {
             txsArr = obj.optJSONArray("txs") ?: JSONArray()
             remArr = obj.optJSONArray("rem") ?: JSONArray()
             debtsArr = obj.optJSONArray("debts") ?: JSONArray()
+            notesArr = obj.optJSONArray("notes") ?: JSONArray()
         }
 
         val existingRecIds = workRecords.first().map { it.id }.toSet()
         val existingTxIds = transactions.first().map { it.id }.toSet()
         val existingRemIds = reminders.first().map { it.id }.toSet()
         val existingDebtIds = debts.first().map { it.id }.toSet()
+        val existingNoteIds = notes.first().map { it.id }.toSet()
 
         val now = System.currentTimeMillis()
         val newRecords = mutableListOf<WorkRecordEntity>()
@@ -278,16 +303,38 @@ class LedgerRepository(private val dao: AppDao) {
             )
         }
 
+        val newNotes = mutableListOf<NoteEntity>()
+        for (i in 0 until notesArr.length()) {
+            val item = notesArr.optJSONObject(i) ?: continue
+            val rawId = item.optString("id", "").ifBlank { "rnt-$now-$i" }
+            if (rawId in existingNoteIds) continue
+            val itemsArr = item.optJSONArray("items") ?: JSONArray()
+            newNotes.add(
+                NoteEntity(
+                    id = rawId,
+                    title = item.optString("title", ""),
+                    type = if (item.optString("type", "text") == "list") "list" else "text",
+                    html = item.optString("html", ""),
+                    itemsJson = itemsArr.toString(),
+                    color = item.optString("color", "#1b2838").ifBlank { "#1b2838" },
+                    pin = item.optBoolean("pin", false),
+                    ts = item.optLong("ts", now)
+                )
+            )
+        }
+
         if (newRecords.isNotEmpty()) dao.insertWorkRecords(newRecords)
         if (newTxs.isNotEmpty()) dao.insertTransactions(newTxs)
         if (newRems.isNotEmpty()) dao.insertReminders(newRems)
         if (newDebts.isNotEmpty()) dao.insertDebts(newDebts)
+        if (newNotes.isNotEmpty()) dao.insertNotes(newNotes)
 
         return ImportResult(
             addedWork = newRecords.size,
             addedTx = newTxs.size,
             addedReminders = newRems.size,
-            addedDebts = newDebts.size
+            addedDebts = newDebts.size,
+            addedNotes = newNotes.size
         )
     }
 }

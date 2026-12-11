@@ -4,7 +4,12 @@ import com.example.data.model.WorkCalculator
 import com.example.data.model.WorkRecordEntity
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class WorkCalculatorTest {
 
     @Test
@@ -43,5 +48,28 @@ class WorkCalculatorTest {
         val (start, end) = WorkCalculator.weekRange("2026-12-10")
         assertEquals("2026-12-05", start) // Saturday
         assertEquals("2026-12-11", end)   // Friday
+    }
+
+    @Test
+    fun `note checklist serialization and plain text preview work`() {
+        val items = listOf(
+            com.example.data.model.ChecklistItem("مهمة 1", false),
+            com.example.data.model.ChecklistItem("مهمة 2", true)
+        )
+        val json = WorkCalculator.serializeChecklistItems(items)
+        val parsed = WorkCalculator.parseChecklistItems(json)
+        assertEquals(items, parsed)
+
+        val textNote = com.example.data.model.NoteEntity(
+            id = "n1",
+            title = "عنوان",
+            type = "text",
+            html = "<b>سطر أول</b><br>سطر ثاني",
+            itemsJson = "[]",
+            color = "#1b2838",
+            pin = false,
+            ts = 1700000000000L
+        )
+        assertEquals("سطر أول\nسطر ثاني", WorkCalculator.notePlainText(textNote))
     }
 }

@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.example.data.model.DebtEntity
 import com.example.data.model.MoneyTxEntity
+import com.example.data.model.NoteEntity
 import com.example.data.model.ReminderEntity
 import com.example.data.model.WorkRecordEntity
 import kotlinx.coroutines.flow.Flow
@@ -71,4 +72,19 @@ interface AppDao {
 
     @Query("DELETE FROM debts")
     suspend fun clearDebts()
+
+    @Query("SELECT * FROM notes ORDER BY pin DESC, ts DESC")
+    fun observeNotes(): Flow<List<NoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNote(note: NoteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNotes(notes: List<NoteEntity>)
+
+    @Query("DELETE FROM notes WHERE id = :id")
+    suspend fun deleteNote(id: String)
+
+    @Query("DELETE FROM notes")
+    suspend fun clearNotes()
 }

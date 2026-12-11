@@ -9,6 +9,8 @@ import com.example.data.model.DebtDisplay
 import com.example.data.model.DebtEntity
 import com.example.data.model.DebtPayment
 import com.example.data.model.MoneyTxEntity
+import com.example.data.model.NoteDisplay
+import com.example.data.model.NoteEntity
 import com.example.data.model.ReminderEntity
 import com.example.data.model.ReminderStatus
 import com.example.data.model.ReportPeriod
@@ -65,6 +67,8 @@ data class LedgerUiState(
     val debts: List<DebtDisplay> = emptyList(),
     val totalOweRemaining: Double = 0.0,
     val totalDueRemaining: Double = 0.0,
+    val notes: List<NoteDisplay> = emptyList(),
+    val noteSearchQuery: String = "",
     val editingWork: WorkRecordEntity? = null,
     val editingTx: MoneyTxEntity? = null,
     val editingReminder: ReminderEntity? = null,
@@ -75,6 +79,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = LedgerRepository(AppDatabase.getInstance(application).appDao())
 
     private val _filter = MutableStateFlow(PeriodFilterState())
+    private val _noteSearchQuery = MutableStateFlow("")
     private val _editingWork = MutableStateFlow<WorkRecordEntity?>(null)
     private val _editingTx = MutableStateFlow<MoneyTxEntity?>(null)
     private val _editingReminder = MutableStateFlow<ReminderEntity?>(null)
@@ -96,16 +101,18 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         repository.workRecords,
         repository.transactions,
         repository.reminders,
-        repository.debts
-    ) { work, txs, rems, debts ->
-        DataBundle(work, txs, rems, debts)
+        repository.debts,
+        repository.notes
+    ) { work, txs, rems, debts, notes ->
+        DataBundle(work, txs, rems, debts, notes)
     }
 
     val uiState: StateFlow<LedgerUiState> = combine(
         _filter,
+        _noteSearchQuery,
         dataFlow,
         editingFlow
-    ) { filter, data, editing ->
+    ) { filter, noteQuery, data, editing ->
         val (start, end, noun) = when (filter.period) {
             ReportPeriod.WEEK -> {
                 val (s, e) = WorkCalculator.weekRange(filter.weekDate)
@@ -169,6 +176,14 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         val totalOwe = debtsDisplay.filter { it.debt.dir == "owe" }.sumOf { it.remainingAmount }
         val totalDue = debtsDisplay.filter { it.debt.dir == "due" }.sumOf { it.remainingAmount }
 
+        val q = noteQuery.trim().lowercase()
+        val notesDisplay = data.notes
+            .map { WorkCalculator.toNoteDisplay(it) }
+            .filter { nd ->
+                q.isEmpty() || (nd.note.title + " " + WorkCalculator.notePlainText(nd.note)).lowercase().contains(q)
+            }
+            .sortedWith(compareByDescending<NoteDisplay> { it.note.pin }.thenByDescending { it.note.ts })
+
         LedgerUiState(
             filter = filter,
             periodStart = start,
@@ -194,6 +209,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             debts = debtsDisplay,
             totalOweRemaining = totalOwe,
             totalDueRemaining = totalDue,
+            notes = notesDisplay,
+            noteSearchQuery = noteQuery,
             editingWork = editing.work,
             editingTx = editing.tx,
             editingReminder = editing.reminder,
@@ -428,6 +445,25 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setNoteSearchQuery(query: String) {
+        _noteSearchQuery.value = query
+    }
+
+    fun saveNote(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.upsertNote(note)
+        }
+    }
+
+    fun deleteNote(id: String, showToast: Boolean = true) {
+        viewModelScope.launch {
+            repository.deleteNote(id)
+            if (showToast) {
+                _snackbarEvents.tryEmit("تم حذف الملاحظة")
+            }
+        }
+    }
+
     suspend fun exportWorkCsvAll(): String = repository.exportWorkCsvAll()
 
     suspend fun exportMoneyCsvAll(): String = repository.exportMoneyCsvAll()
@@ -437,7 +473,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun importBackupJson(json: String): Result<ImportResult> {
         return try {
             val res = repository.importBackupJson(json)
-            val totalAdded = res.addedWork + res.addedTx + res.addedReminders + res.addedDebts
+            val totalAdded = res.addedWork + res.addedTx + res.addedReminders + res.addedDebts + res.addedNotes
             _snackbarEvents.tryEmit(
                 if (totalAdded > 0) {
                     "تم استرجاع $totalAdded عنصر بنجاح"
@@ -467,12 +503,12 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         _snackbarEvents.tryEmit(msg)
     }
 
-    private class StopCollect : RuntimeException()
     private data class DataBundle(
         val work: List<WorkRecordEntity>,
         val txs: List<MoneyTxEntity>,
         val rems: List<ReminderEntity>,
-        val debts: List<DebtEntity>
+        val debts: List<DebtEntity>,
+        val notes: List<NoteEntity>
     )
     private data class EditingState(
         val work: WorkRecordEntity?,

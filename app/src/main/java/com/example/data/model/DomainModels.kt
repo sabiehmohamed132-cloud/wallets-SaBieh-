@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -51,6 +52,30 @@ data class DebtEntity(
     val dueDate: String,
     val note: String,
     val paymentsJson: String
+)
+
+@Entity(tableName = "notes")
+data class NoteEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val type: String, // "text" or "list"
+    val html: String,
+    val itemsJson: String,
+    val color: String,
+    val pin: Boolean,
+    val ts: Long
+)
+
+data class ChecklistItem(
+    val text: String,
+    val done: Boolean
+)
+
+data class NoteDisplay(
+    val note: NoteEntity,
+    val items: List<ChecklistItem>,
+    val plainPreview: String,
+    val formattedTime: String
 )
 
 data class DebtPayment(
@@ -112,6 +137,16 @@ object AppConstants {
         "هدية",
         "تحويل",
         "أخرى"
+    )
+
+    val NOTE_COLORS = listOf(
+        "#1b2838",
+        "#3a2a14",
+        "#14332b",
+        "#142c3a",
+        "#35192a",
+        "#3a1a1a",
+        "#2f2f14"
     )
 
     private val ARABIC_DAYS = listOf(
@@ -342,6 +377,87 @@ object WorkCalculator {
             progress = progress,
             isPaidOff = isPaidOff,
             dueDaysDiff = dueDiff
+        )
+    }
+
+    fun parseChecklistItems(json: String): List<ChecklistItem> {
+        if (json.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(
+                        ChecklistItem(
+                            text = obj.optString("t", ""),
+                            done = obj.optBoolean("d", false)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun serializeChecklistItems(items: List<ChecklistItem>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("t", item.text)
+                put("d", item.done)
+            })
+        }
+        return arr.toString()
+    }
+
+    fun formatNoteTimestamp(ts: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = ts }
+        val ymd = formatYmd(cal)
+        val day = arabicDayName(ymd)
+        val hhmm = String.format(
+            Locale.US,
+            "%02d:%02d",
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE)
+        )
+        return "$day $ymd $hhmm".trim()
+    }
+
+    fun htmlToPlainLines(html: String): List<String> {
+        if (html.isBlank()) return emptyList()
+        val withBreaks = html
+            .replace(Regex("(?i)<(script|style|iframe|object|embed|link|meta)[^>]*>.*?</\\1>", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("(?i)<br\\s*/?>|</div>|</p>|</li>"), "\n")
+            .replace(Regex("(?i)<li[^>]*>"), "• ")
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+        return withBreaks.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun notePlainText(note: NoteEntity): String {
+        return if (note.type == "list") {
+            parseChecklistItems(note.itemsJson).joinToString("\n") { item ->
+                (if (item.done) "☑ " else "☐ ") + item.text
+            }
+        } else {
+            htmlToPlainLines(note.html).joinToString("\n")
+        }
+    }
+
+    fun toNoteDisplay(note: NoteEntity): NoteDisplay {
+        val items = if (note.type == "list") parseChecklistItems(note.itemsJson) else emptyList()
+        val plain = notePlainText(note)
+        return NoteDisplay(
+            note = note,
+            items = items,
+            plainPreview = plain.take(300),
+            formattedTime = formatNoteTimestamp(note.ts)
         )
     }
 }
