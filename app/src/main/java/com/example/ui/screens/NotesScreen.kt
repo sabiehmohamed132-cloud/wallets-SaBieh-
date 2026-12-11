@@ -15,6 +15,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,9 +81,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -255,6 +260,7 @@ fun NotesScreen(
                 items(uiState.notes, key = { it.note.id }, span = { StaggeredGridItemSpan.SingleLane }) { item ->
                     NoteGridCard(
                         item = item,
+                        currency = uiState.cfg.cur,
                         onClick = { activeNote = item.note }
                     )
                 }
@@ -265,6 +271,7 @@ fun NotesScreen(
     activeNote?.let { note ->
         NoteEditorOverlay(
             initialNote = note,
+            currency = uiState.cfg.cur,
             onSave = onSaveNote,
             onDelete = { id, showToast ->
                 onDeleteNote(id, showToast)
@@ -283,9 +290,11 @@ fun NotesScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteGridCard(
     item: NoteDisplay,
+    currency: String,
     onClick: () -> Unit
 ) {
     val c = LocalLedgerColors.current
@@ -296,7 +305,7 @@ private fun NoteGridCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 84.dp, max = 230.dp)
+            .heightIn(min = 84.dp, max = 290.dp)
             .clip(shape)
             .clickable(onClick = onClick)
             .testTag("note_card_${n.id}"),
@@ -332,7 +341,65 @@ private fun NoteGridCard(
                 }
             }
 
-            if (item.plainPreview.isNotBlank()) {
+            if (n.type == "list") {
+                if (item.items.isNotEmpty()) {
+                    if (n.title.isNotBlank()) Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        item.items.take(6).forEach { ci ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (ci.done) 0.5f else 1f),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (ci.done) "☑" else "☐",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.textPrimary
+                                )
+                                Text(
+                                    text = ci.text.ifBlank { " " },
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        textDecoration = if (ci.done) TextDecoration.LineThrough else TextDecoration.None
+                                    ),
+                                    color = c.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (ci.amount > 0.0) {
+                                    Text(
+                                        text = WorkCalculator.formatCompactNumber(ci.amount),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = c.goldBright
+                                    )
+                                }
+                            }
+                        }
+                        if (item.items.size > 6) {
+                            Text(
+                                text = "+${item.items.size - 6} أخرى",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textMuted
+                            )
+                        }
+                    }
+                    if (item.totalAmount > 0.0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            NoteTotalLabel("الإجمالي", item.totalAmount, currency, c.textMuted, c.goldBright)
+                            NoteTotalLabel("تم", item.doneAmount, currency, c.textMuted, c.goldBright)
+                            NoteTotalLabel("المتبقي", item.remainingAmount, currency, c.textMuted, c.goldBright)
+                        }
+                    }
+                }
+            } else if (item.plainPreview.isNotBlank()) {
                 if (n.title.isNotBlank()) Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = item.plainPreview,
@@ -356,8 +423,30 @@ private fun NoteGridCard(
 }
 
 @Composable
+private fun NoteTotalLabel(
+    label: String,
+    value: Double,
+    currency: String,
+    labelColor: Color,
+    valueColor: Color
+) {
+    Text(
+        text = buildAnnotatedString {
+            append("$label ")
+            withStyle(SpanStyle(color = valueColor, fontWeight = FontWeight.Bold)) {
+                append("${WorkCalculator.formatCompactNumber(value)} $currency")
+            }
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = labelColor
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun NoteEditorOverlay(
     initialNote: NoteEntity,
+    currency: String,
     onSave: (NoteEntity) -> Unit,
     onDelete: (id: String, showToast: Boolean) -> Unit,
     onClose: (NoteEntity) -> Unit
@@ -382,10 +471,22 @@ private fun NoteEditorOverlay(
 
     var checklistItems by remember(initialNote.id) {
         val parsed = WorkCalculator.parseChecklistItems(initialNote.itemsJson)
-        mutableStateOf(parsed.ifEmpty { listOf(ChecklistItem("", false)) })
+        mutableStateOf(parsed.ifEmpty { listOf(ChecklistItem("", 0.0, false)) })
+    }
+    var amountTexts by remember(initialNote.id) {
+        val parsed = WorkCalculator.parseChecklistItems(initialNote.itemsJson)
+            .ifEmpty { listOf(ChecklistItem("", 0.0, false)) }
+        mutableStateOf(parsed.map { if (it.amount > 0.0) WorkCalculator.formatCompactNumber(it.amount) else "" })
     }
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showExtractConfirm by remember { mutableStateOf(false) }
+
+    fun syncChecklist(next: List<ChecklistItem>) {
+        checklistItems = next
+        amountTexts = next.map { if (it.amount > 0.0) WorkCalculator.formatCompactNumber(it.amount) else "" }
+        timestamp = System.currentTimeMillis()
+    }
 
     fun buildCurrentNote(updateTimestamp: Boolean = true): NoteEntity {
         val ts = if (updateTimestamp) System.currentTimeMillis() else timestamp
@@ -572,24 +673,29 @@ private fun NoteEditorOverlay(
                                         .split("\n")
                                         .map { it.trim().removePrefix("• ").trim() }
                                         .filter { it.isNotEmpty() }
-                                    checklistItems = if (lines.isEmpty()) {
-                                        listOf(ChecklistItem("", false))
+                                    val next = if (lines.isEmpty()) {
+                                        listOf(ChecklistItem("", 0.0, false))
                                     } else {
-                                        lines.map { ChecklistItem(it, false) }
+                                        lines.map { ChecklistItem(it, 0.0, false) }
                                     }
+                                    syncChecklist(next)
                                     noteType = "list"
                                 } else {
                                     val combined = checklistItems
-                                        .map { it.text.trim() }
-                                        .filter { it.isNotEmpty() }
-                                        .joinToString("\n")
+                                        .filter { it.text.isNotBlank() || it.amount > 0.0 }
+                                        .joinToString("\n") { item ->
+                                            val amtPart = if (item.amount > 0.0) {
+                                                " — ${WorkCalculator.formatCompactNumber(item.amount)}"
+                                            } else ""
+                                            item.text.trim() + amtPart
+                                        }
                                     bodyField = TextFieldValue(
                                         annotatedString = AnnotatedString(combined),
                                         selection = TextRange(combined.length)
                                     )
                                     noteType = "text"
+                                    timestamp = System.currentTimeMillis()
                                 }
-                                timestamp = System.currentTimeMillis()
                             }
                             .testTag("note_convert_type"),
                         shape = RoundedCornerShape(8.dp),
@@ -613,6 +719,14 @@ private fun NoteEditorOverlay(
                                 color = c.textPrimary
                             )
                         }
+                    }
+
+                    if (noteType == "list") {
+                        FormatChip(
+                            label = "🪄 استخراج المبالغ",
+                            fontWeight = FontWeight.Bold,
+                            onClick = { showExtractConfirm = true }
+                        )
                     }
                 }
 
@@ -651,99 +765,197 @@ private fun NoteEditorOverlay(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(checklistItems.size) { index ->
                                 val item = checklistItems[index]
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                val amtText = amountTexts.getOrElse(index) {
+                                    if (item.amount > 0.0) WorkCalculator.formatCompactNumber(item.amount) else ""
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White.copy(alpha = 0.05f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
                                 ) {
-                                    Checkbox(
-                                        checked = item.done,
-                                        onCheckedChange = { checked ->
-                                            checklistItems = checklistItems.toMutableList().also {
-                                                it[index] = item.copy(done = checked)
-                                            }
-                                            timestamp = System.currentTimeMillis()
-                                        },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = c.goldBright,
-                                            checkmarkColor = c.onGold,
-                                            uncheckedColor = c.textMuted
-                                        )
-                                    )
-                                    BasicTextField(
-                                        value = item.text,
-                                        onValueChange = { newText ->
-                                            checklistItems = checklistItems.toMutableList().also {
-                                                it[index] = item.copy(text = newText)
-                                            }
-                                            timestamp = System.currentTimeMillis()
-                                        },
-                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                            color = c.textPrimary,
-                                            textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None
-                                        ),
-                                        cursorBrush = SolidColor(c.goldBright),
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                        keyboardActions = KeyboardActions(
-                                            onNext = {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = item.done,
+                                            onCheckedChange = { checked ->
                                                 checklistItems = checklistItems.toMutableList().also {
-                                                    it.add(index + 1, ChecklistItem("", false))
+                                                    it[index] = item.copy(done = checked)
                                                 }
                                                 timestamp = System.currentTimeMillis()
-                                            }
-                                        ),
-                                        decorationBox = { inner ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .alpha(if (item.done) 0.55f else 1f)
-                                                    .padding(vertical = 8.dp)
-                                            ) {
-                                                if (item.text.isEmpty()) {
-                                                    Text(
-                                                        text = "مهمة",
-                                                        style = MaterialTheme.typography.bodyLarge,
-                                                        color = c.textMuted.copy(alpha = 0.5f)
-                                                    )
-                                                }
-                                                inner()
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            checklistItems = checklistItems.toMutableList().also { list ->
-                                                list.removeAt(index)
-                                                if (list.isEmpty()) list.add(ChecklistItem("", false))
-                                            }
-                                            timestamp = System.currentTimeMillis()
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "حذف العنصر",
-                                            tint = c.textMuted,
-                                            modifier = Modifier.size(18.dp)
+                                            },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = c.goldBright,
+                                                checkmarkColor = c.onGold,
+                                                uncheckedColor = c.textMuted
+                                            )
                                         )
+                                        BasicTextField(
+                                            value = item.text,
+                                            onValueChange = { newText ->
+                                                checklistItems = checklistItems.toMutableList().also {
+                                                    it[index] = item.copy(text = newText)
+                                                }
+                                                timestamp = System.currentTimeMillis()
+                                            },
+                                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                                color = c.textPrimary,
+                                                textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None
+                                            ),
+                                            cursorBrush = SolidColor(c.goldBright),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                            keyboardActions = KeyboardActions(
+                                                onNext = {
+                                                    val nextItems = checklistItems.toMutableList().also {
+                                                        it.add(index + 1, ChecklistItem("", 0.0, false))
+                                                    }
+                                                    val nextTexts = amountTexts.toMutableList().also {
+                                                        while (it.size < checklistItems.size) it.add("")
+                                                        it.add(index + 1, "")
+                                                    }
+                                                    checklistItems = nextItems
+                                                    amountTexts = nextTexts
+                                                    timestamp = System.currentTimeMillis()
+                                                }
+                                            ),
+                                            decorationBox = { inner ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .alpha(if (item.done) 0.5f else 1f)
+                                                        .padding(vertical = 8.dp)
+                                                ) {
+                                                    if (item.text.isEmpty()) {
+                                                        Text(
+                                                            text = "المهمة",
+                                                            style = MaterialTheme.typography.bodyLarge,
+                                                            color = c.textMuted.copy(alpha = 0.5f)
+                                                        )
+                                                    }
+                                                    inner()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        BasicTextField(
+                                            value = amtText,
+                                            onValueChange = { raw ->
+                                                val parsed = raw.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                                                amountTexts = amountTexts.toMutableList().also { list ->
+                                                    while (list.size < checklistItems.size) list.add("")
+                                                    list[index] = raw
+                                                }
+                                                checklistItems = checklistItems.toMutableList().also { list ->
+                                                    list[index] = item.copy(amount = parsed)
+                                                }
+                                                timestamp = System.currentTimeMillis()
+                                            },
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = c.goldBright,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            ),
+                                            cursorBrush = SolidColor(c.goldBright),
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            decorationBox = { inner ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(84.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.Black.copy(alpha = 0.28f))
+                                                        .border(
+                                                            1.dp,
+                                                            Color.White.copy(alpha = 0.12f),
+                                                            RoundedCornerShape(10.dp)
+                                                        )
+                                                        .alpha(if (item.done) 0.5f else 1f)
+                                                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (amtText.isEmpty()) {
+                                                        Text(
+                                                            text = "المبلغ",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = c.textMuted.copy(alpha = 0.55f)
+                                                        )
+                                                    }
+                                                    inner()
+                                                }
+                                            }
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                val nextItems = checklistItems.toMutableList().also { list ->
+                                                    list.removeAt(index)
+                                                }
+                                                if (nextItems.isEmpty()) {
+                                                    syncChecklist(listOf(ChecklistItem("", 0.0, false)))
+                                                } else {
+                                                    val nextTexts = amountTexts.toMutableList().also { list ->
+                                                        if (index < list.size) list.removeAt(index)
+                                                    }
+                                                    checklistItems = nextItems
+                                                    amountTexts = nextTexts
+                                                    timestamp = System.currentTimeMillis()
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "حذف العنصر",
+                                                tint = c.textMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                             item {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 SecondarySlateButton(
-                                    text = "＋ عنصر",
+                                    text = "＋ مهمة",
                                     onClick = {
-                                        checklistItems = checklistItems + ChecklistItem("", false)
+                                        checklistItems = checklistItems + ChecklistItem("", 0.0, false)
+                                        amountTexts = amountTexts + ""
                                         timestamp = System.currentTimeMillis()
                                     },
                                     testTag = "note_list_add_item"
                                 )
+                            }
+                            val totalAmt = checklistItems.sumOf { it.amount }
+                            if (totalAmt > 0.0) {
+                                val doneAmt = checklistItems.filter { it.done }.sumOf { it.amount }
+                                val remAmt = totalAmt - doneAmt
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color.Black.copy(alpha = 0.24f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp)
+                                    ) {
+                                        FlowRow(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            NoteTotalLabel("الإجمالي", totalAmt, currency, c.textPrimary, c.goldBright)
+                                            NoteTotalLabel("تم", doneAmt, currency, c.textPrimary, c.goldBright)
+                                            NoteTotalLabel("المتبقي", remAmt, currency, c.textPrimary, c.goldBright)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -795,6 +1007,19 @@ private fun NoteEditorOverlay(
                 onDelete(initialNote.id, true)
             },
             onDismiss = { showDeleteConfirm = false }
+        )
+    }
+
+    if (showExtractConfirm) {
+        LedgerConfirmDialog(
+            title = "استخراج المبالغ",
+            message = "هستخرج المبالغ من نص المهام، وأعلّم اللي فيه [v] كمنجز، وأمسح الأسطر الفاضية. موافق؟",
+            confirmText = "استخراج",
+            onConfirm = {
+                showExtractConfirm = false
+                syncChecklist(WorkCalculator.extractChecklistAmounts(checklistItems))
+            },
+            onDismiss = { showExtractConfirm = false }
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.CalculatedWorkRecord
 import com.example.data.model.ReminderStatus
 import com.example.data.model.ReportPeriod
+import com.example.data.model.WageConfig
 import com.example.data.model.WorkCalculator
 import com.example.data.model.WorkRecordEntity
 import com.example.ui.components.DatePickerField
@@ -68,10 +73,13 @@ fun WorkScreen(
     onStartEditWork: (WorkRecordEntity) -> Unit,
     onCancelEditWork: () -> Unit,
     onDeleteWork: (String) -> Unit,
+    onUpdateWageConfig: (WageConfig) -> Unit,
     onOpenReminders: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalLedgerColors.current
+    val cfg = uiState.cfg
+    val cur = cfg.cur
     val editing = uiState.editingWork
 
     var date by remember { mutableStateOf(WorkCalculator.todayDate()) }
@@ -95,7 +103,7 @@ fun WorkScreen(
         }
     }
 
-    val previewCalc = remember(date, start, end, expensesText, advanceText) {
+    val previewCalc = remember(date, start, end, expensesText, advanceText, cfg) {
         WorkCalculator.calculate(
             WorkRecordEntity(
                 id = "preview",
@@ -106,7 +114,8 @@ fun WorkScreen(
                 advance = advanceText.toDoubleOrNull() ?: 0.0,
                 expenseNote = "",
                 note = ""
-            )
+            ),
+            cfg = cfg
         )
     }
 
@@ -132,7 +141,8 @@ fun WorkScreen(
                 totalOutgo = uiState.totalOutgo,
                 grandNet = uiState.grandNet,
                 selectedPeriod = uiState.filter.period,
-                onSelectPeriod = onSelectPeriod
+                onSelectPeriod = onSelectPeriod,
+                currency = cur
             )
         }
 
@@ -263,7 +273,7 @@ fun WorkScreen(
                             color = c.textMuted
                         )
                         Text(
-                            text = WorkCalculator.formatMoney(previewCalc.pay),
+                            text = WorkCalculator.formatMoney(previewCalc.pay, cur),
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontFamily = PlusJakartaFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -282,7 +292,7 @@ fun WorkScreen(
                     LedgerTextField(
                         value = expensesText,
                         onValueChange = { expensesText = it },
-                        label = "مصروفات اليوم (جنيه)",
+                        label = "مصروفات اليوم ($cur)",
                         keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.weight(1f),
                         testTag = "work_expenses_input"
@@ -290,7 +300,7 @@ fun WorkScreen(
                     LedgerTextField(
                         value = advanceText,
                         onValueChange = { advanceText = it },
-                        label = "سُلف / خصومات (جنيه)",
+                        label = "سُلف / خصومات ($cur)",
                         keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.weight(1f),
                         testTag = "work_advance_input"
@@ -368,18 +378,36 @@ fun WorkScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val rateNoteText = remember(cfg) {
+                    val unit = cfg.cur.ifBlank { "ج" }
+                    buildString {
+                        append("أول ${WorkCalculator.formatCompactNumber(cfg.hrs)} ساعات = ${WorkCalculator.formatCompactNumber(cfg.day)} $unit. ")
+                        append("بعدها الإضافي = ${WorkCalculator.formatCompactNumber(cfg.otRate)} $unit للساعة.")
+                        if (cfg.blkH > 0.0) {
+                            append(" وإكمال ${WorkCalculator.formatCompactNumber(cfg.blkH)} ساعة إضافي = ${WorkCalculator.formatCompactNumber(cfg.blk)} $unit للفترة الثانية، وإكمال الفترتين = ${WorkCalculator.formatCompactNumber(cfg.day + cfg.blk)} $unit.")
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(11.dp),
                     color = c.inputBg,
                     border = BorderStroke(1.dp, c.dashedBorder)
                 ) {
                     Text(
-                        text = "أول 9 ساعات = 300 جنيه. بعدها الإضافي = 46 جنيه للساعة. إكمال 6 ساعات ونصف إضافي بالضبط = 300 جنيه للفترة الثانية، وإكمال الفترتين = 600 جنيه.",
+                        text = rateNoteText,
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                WageConfigSection(
+                    cfg = cfg,
+                    onApply = onUpdateWageConfig
+                )
             }
         }
 
@@ -430,6 +458,7 @@ fun WorkScreen(
             items(uiState.filteredWork, key = { it.record.id }) { item ->
                 WorkRecordCard(
                     item = item,
+                    currency = cur,
                     isEditing = editing?.id == item.record.id,
                     onEdit = { onStartEditWork(item.record) },
                     onDelete = { deleteCandidate = item.record }
@@ -519,8 +548,173 @@ private fun UrgentRemindersBanner(
 }
 
 @Composable
+private fun WageConfigSection(
+    cfg: WageConfig,
+    onApply: (WageConfig) -> Unit
+) {
+    val c = LocalLedgerColors.current
+    var expanded by remember { mutableStateOf(false) }
+
+    var dayText by remember(cfg) { mutableStateOf(WorkCalculator.formatCompactNumber(cfg.day)) }
+    var hrsText by remember(cfg) { mutableStateOf(WorkCalculator.formatCompactNumber(cfg.hrs)) }
+    var otText by remember(cfg) { mutableStateOf(WorkCalculator.formatCompactNumber(cfg.otRate)) }
+    var curText by remember(cfg) { mutableStateOf(cfg.cur) }
+    var blkHText by remember(cfg) { mutableStateOf(WorkCalculator.formatCompactNumber(cfg.blkH)) }
+    var blkText by remember(cfg) { mutableStateOf(WorkCalculator.formatCompactNumber(cfg.blk)) }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = c.inputBg,
+        border = BorderStroke(1.dp, c.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("wage_settings_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "إعدادات الأجر والعملة",
+                        tint = c.goldBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "⚙ إعدادات الأجر والعملة",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = c.goldBright
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "إخفاء الإعدادات" else "عرض الإعدادات",
+                    tint = c.gold
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LedgerTextField(
+                            value = dayText,
+                            onValueChange = { dayText = it },
+                            label = "أجر اليومية",
+                            keyboardType = KeyboardType.Decimal,
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_day_input"
+                        )
+                        LedgerTextField(
+                            value = hrsText,
+                            onValueChange = { hrsText = it },
+                            label = "ساعات اليوم الأساسية",
+                            keyboardType = KeyboardType.Decimal,
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_hrs_input"
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LedgerTextField(
+                            value = otText,
+                            onValueChange = { otText = it },
+                            label = "سعر ساعة الإضافي",
+                            keyboardType = KeyboardType.Decimal,
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_ot_input"
+                        )
+                        LedgerTextField(
+                            value = curText,
+                            onValueChange = { if (it.length <= 8) curText = it },
+                            label = "العملة",
+                            placeholder = "ج",
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_cur_input"
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LedgerTextField(
+                            value = blkHText,
+                            onValueChange = { blkHText = it },
+                            label = "ساعات الفترة الإضافية (0 = مفيش)",
+                            keyboardType = KeyboardType.Decimal,
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_blkh_input"
+                        )
+                        LedgerTextField(
+                            value = blkText,
+                            onValueChange = { blkText = it },
+                            label = "أجر الفترة الإضافية الكاملة",
+                            keyboardType = KeyboardType.Decimal,
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_blk_input"
+                        )
+                    }
+
+                    Text(
+                        text = "التعديل بيتطبّق على كل الأيام المسجلة (القديمة والجديدة).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textMuted
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GoldPrimaryButton(
+                            text = "حفظ الإعدادات",
+                            onClick = {
+                                val next = WageConfig(
+                                    day = (dayText.toDoubleOrNull() ?: cfg.day).coerceAtLeast(0.0),
+                                    hrs = (hrsText.toDoubleOrNull() ?: cfg.hrs).let { if (it > 0.0) it else 9.0 },
+                                    otRate = (otText.toDoubleOrNull() ?: cfg.otRate).coerceAtLeast(0.0),
+                                    blkH = (blkHText.toDoubleOrNull() ?: cfg.blkH).coerceAtLeast(0.0),
+                                    blk = (blkText.toDoubleOrNull() ?: cfg.blk).coerceAtLeast(0.0),
+                                    cur = curText.trim().take(8).ifBlank { "ج" }
+                                )
+                                onApply(next)
+                            },
+                            modifier = Modifier.weight(1f),
+                            testTag = "cfg_save_button"
+                        )
+                        SecondarySlateButton(
+                            text = "افتراضي",
+                            onClick = { onApply(WageConfig()) },
+                            testTag = "cfg_reset_button"
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WorkRecordCard(
     item: CalculatedWorkRecord,
+    currency: String,
     isEditing: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -548,7 +742,7 @@ private fun WorkRecordCard(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = WorkCalculator.formatMoney(item.pay),
+                    text = WorkCalculator.formatMoney(item.pay, currency),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = PlusJakartaFontFamily,
                         fontWeight = FontWeight.Bold
@@ -557,7 +751,7 @@ private fun WorkRecordCard(
                 )
                 if (item.totalOutgo > 0) {
                     Text(
-                        text = "- ${WorkCalculator.formatMoney(item.totalOutgo)}",
+                        text = "- ${WorkCalculator.formatMoney(item.totalOutgo, currency)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlusJakartaFontFamily),
                         color = c.red
                     )

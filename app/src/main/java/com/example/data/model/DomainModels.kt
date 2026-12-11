@@ -66,16 +66,29 @@ data class NoteEntity(
     val ts: Long
 )
 
+data class WageConfig(
+    val day: Double = 300.0,
+    val hrs: Double = 9.0,
+    val otRate: Double = 46.0,
+    val blkH: Double = 6.5,
+    val blk: Double = 300.0,
+    val cur: String = "ج"
+)
+
 data class ChecklistItem(
     val text: String,
-    val done: Boolean
+    val amount: Double = 0.0,
+    val done: Boolean = false
 )
 
 data class NoteDisplay(
     val note: NoteEntity,
     val items: List<ChecklistItem>,
     val plainPreview: String,
-    val formattedTime: String
+    val formattedTime: String,
+    val totalAmount: Double = 0.0,
+    val doneAmount: Double = 0.0,
+    val remainingAmount: Double = 0.0
 )
 
 data class DebtPayment(
@@ -173,17 +186,27 @@ object WorkCalculator {
         return h * 60 + m
     }
 
-    fun calculate(record: WorkRecordEntity): CalculatedWorkRecord {
+    fun calculate(record: WorkRecordEntity, cfg: WageConfig = WageConfig()): CalculatedWorkRecord {
         val startMin = parseTimeMinutes(record.start)
         var endMin = parseTimeMinutes(record.end)
         if (endMin < startMin) {
             endMin += 1440
         }
         val total = max(0, endMin - startMin)
-        val regular = min(total, 540)
-        val extra = max(0, total - 540)
-        val base = if (regular >= 540) 300.0 else (regular / 540.0) * 300.0
-        val overtime = if (extra >= 390) 300.0 else (extra / 60.0) * 46.0
+        val regularMinutesLimit = (cfg.hrs * 60.0).roundToInt().coerceAtLeast(1)
+        val regular = min(total, regularMinutesLimit)
+        val extra = max(0, total - regularMinutesLimit)
+        val base = if (regular >= regularMinutesLimit) {
+            cfg.day
+        } else {
+            (regular.toDouble() / regularMinutesLimit) * cfg.day
+        }
+        val blkMin = (cfg.blkH * 60.0).roundToInt()
+        val overtime = if (cfg.blkH > 0.0 && extra >= blkMin) {
+            cfg.blk
+        } else {
+            (extra / 60.0) * cfg.otRate
+        }
         return CalculatedWorkRecord(
             record = record,
             totalMinutes = total,
@@ -193,8 +216,17 @@ object WorkCalculator {
         )
     }
 
-    fun formatMoney(amount: Double): String {
-        return String.format(Locale.US, "%,.2f ج", amount)
+    fun formatMoney(amount: Double, currency: String = "ج"): String {
+        val cur = currency.ifBlank { "ج" }
+        return String.format(Locale.US, "%,.2f %s", amount, cur)
+    }
+
+    fun formatCompactNumber(value: Double): String {
+        return if (value % 1.0 == 0.0) {
+            String.format(Locale.US, "%.0f", value)
+        } else {
+            String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+        }
     }
 
     fun formatHours(minutes: Int): String {
@@ -387,9 +419,11 @@ object WorkCalculator {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    val amt = obj.optDouble("a", 0.0).takeIf { !it.isNaN() } ?: 0.0
                     add(
                         ChecklistItem(
                             text = obj.optString("t", ""),
+                            amount = amt,
                             done = obj.optBoolean("d", false)
                         )
                     )
@@ -405,10 +439,48 @@ object WorkCalculator {
         items.forEach { item ->
             arr.put(JSONObject().apply {
                 put("t", item.text)
+                put("a", item.amount)
                 put("d", item.done)
             })
         }
         return arr.toString()
+    }
+
+    fun extractChecklistAmounts(items: List<ChecklistItem>): List<ChecklistItem> {
+        val arabicDigits = "٠١٢٣٤٥٦٧٨٩"
+        val numberRegex = Regex("""\d[\d,]*(\.\d+)?""")
+        val doneCheckRegex = Regex("""\[\s*[vVxX✓✔]\s*]""")
+        val bracketRegex = Regex("""\[[^\]]*]""")
+        val junkRegex = Regex("""[-–—_=]{2,}|[<>→←]""")
+
+        val updated = items.mapNotNull { item ->
+            var text = buildString(item.text.length) {
+                for (ch in item.text) {
+                    val idx = arabicDigits.indexOf(ch)
+                    append(if (idx >= 0) ('0' + idx) else ch)
+                }
+            }
+            var amount = item.amount
+            var done = item.done
+
+            if (amount <= 0.0) {
+                val match = numberRegex.find(text)
+                if (match != null) {
+                    amount = match.value.replace(",", "").toDoubleOrNull() ?: 0.0
+                    text = text.replaceRange(match.range, " ")
+                }
+            }
+            if (doneCheckRegex.containsMatchIn(text)) {
+                done = true
+            }
+            text = bracketRegex.replace(text, " ")
+            text = junkRegex.replace(text, " ")
+            text = text.replace(Regex("""\s+"""), " ").trim()
+
+            if (text.isEmpty() && amount <= 0.0) null
+            else ChecklistItem(text = text, amount = amount, done = done)
+        }
+        return updated.ifEmpty { listOf(ChecklistItem("", 0.0, false)) }
     }
 
     fun formatNoteTimestamp(ts: Long): String {
@@ -443,7 +515,8 @@ object WorkCalculator {
     fun notePlainText(note: NoteEntity): String {
         return if (note.type == "list") {
             parseChecklistItems(note.itemsJson).joinToString("\n") { item ->
-                (if (item.done) "☑ " else "☐ ") + item.text
+                val amtPart = if (item.amount > 0.0) " — ${formatCompactNumber(item.amount)}" else ""
+                (if (item.done) "☑ " else "☐ ") + item.text + amtPart
             }
         } else {
             htmlToPlainLines(note.html).joinToString("\n")
@@ -453,11 +526,16 @@ object WorkCalculator {
     fun toNoteDisplay(note: NoteEntity): NoteDisplay {
         val items = if (note.type == "list") parseChecklistItems(note.itemsJson) else emptyList()
         val plain = notePlainText(note)
+        val totalAmt = items.sumOf { it.amount }
+        val doneAmt = items.filter { it.done }.sumOf { it.amount }
         return NoteDisplay(
             note = note,
             items = items,
             plainPreview = plain.take(300),
-            formattedTime = formatNoteTimestamp(note.ts)
+            formattedTime = formatNoteTimestamp(note.ts),
+            totalAmount = totalAmt,
+            doneAmount = doneAmt,
+            remainingAmount = totalAmt - doneAmt
         )
     }
 }

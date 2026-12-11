@@ -69,6 +69,7 @@ fun DebtsScreen(
     modifier: Modifier = Modifier
 ) {
     val c = LocalLedgerColors.current
+    val cur = uiState.cfg.cur
     val editing = uiState.editingDebt
 
     var dir by remember { mutableStateOf("owe") }
@@ -104,13 +105,13 @@ fun DebtsScreen(
             ) {
                 StatSummaryCard(
                     label = "عليّ (لازم أسدّد)",
-                    value = WorkCalculator.formatMoney(uiState.totalOweRemaining),
+                    value = WorkCalculator.formatMoney(uiState.totalOweRemaining, cur),
                     valueColor = c.red,
                     modifier = Modifier.weight(1f)
                 )
                 StatSummaryCard(
                     label = "ليّ عند الناس",
-                    value = WorkCalculator.formatMoney(uiState.totalDueRemaining),
+                    value = WorkCalculator.formatMoney(uiState.totalDueRemaining, cur),
                     valueColor = c.green,
                     modifier = Modifier.weight(1f)
                 )
@@ -186,7 +187,7 @@ fun DebtsScreen(
                     LedgerTextField(
                         value = totalText,
                         onValueChange = { totalText = it },
-                        label = "إجمالي المبلغ (جنيه)",
+                        label = "إجمالي المبلغ ($cur)",
                         placeholder = "0.00",
                         keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.weight(1f),
@@ -302,6 +303,7 @@ fun DebtsScreen(
             items(uiState.debts, key = { it.debt.id }) { item ->
                 DebtCard(
                     item = item,
+                    currency = cur,
                     isEditing = editing?.id == item.debt.id,
                     onPay = { payCandidate = item },
                     onEdit = { onStartEditDebt(item.debt) },
@@ -314,6 +316,7 @@ fun DebtsScreen(
     payCandidate?.let { item ->
         DebtPaymentDialog(
             item = item,
+            currency = cur,
             onConfirm = { amt, logExpense ->
                 onRecordPayment(item.debt, amt, logExpense)
                 payCandidate = null
@@ -340,6 +343,7 @@ fun DebtsScreen(
 @Composable
 private fun DebtCard(
     item: DebtDisplay,
+    currency: String,
     isEditing: Boolean,
     onPay: () -> Unit,
     onEdit: () -> Unit,
@@ -401,7 +405,7 @@ private fun DebtCard(
         val statusLine = if (item.isPaidOff) {
             "تم السداد ✓"
         } else {
-            "المتبقي ${WorkCalculator.formatMoney(item.remainingAmount)} من ${WorkCalculator.formatMoney(d.total)}"
+            "المتبقي ${WorkCalculator.formatMoney(item.remainingAmount, currency)} من ${WorkCalculator.formatMoney(d.total, currency)}"
         } + dueNote + (if (d.note.isNotBlank()) " — ${d.note}" else "")
 
         Text(
@@ -463,6 +467,7 @@ private fun DebtCard(
 @Composable
 private fun DebtPaymentDialog(
     item: DebtDisplay,
+    currency: String,
     onConfirm: (Double, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -484,7 +489,7 @@ private fun DebtPaymentDialog(
         text = {
             Column {
                 Text(
-                    text = "المتبقي: ${WorkCalculator.formatMoney(item.remainingAmount)}",
+                    text = "المتبقي: ${WorkCalculator.formatMoney(item.remainingAmount, currency)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.gold
                 )
@@ -492,7 +497,7 @@ private fun DebtPaymentDialog(
                 LedgerTextField(
                     value = amtText,
                     onValueChange = { amtText = it },
-                    label = "المبلغ (جنيه)",
+                    label = "المبلغ ($currency)",
                     keyboardType = KeyboardType.Decimal,
                     testTag = "debt_payment_amount_input"
                 )

@@ -58,6 +58,7 @@ fun RemindersScreen(
     modifier: Modifier = Modifier
 ) {
     val c = LocalLedgerColors.current
+    val cur = uiState.cfg.cur
     val editing = uiState.editingReminder
 
     var name by remember { mutableStateOf("") }
@@ -214,6 +215,7 @@ fun RemindersScreen(
             items(uiState.reminders, key = { it.reminder.id }) { status ->
                 ReminderCard(
                     status = status,
+                    currency = cur,
                     isEditing = editing?.id == status.reminder.id,
                     onMarkPaid = {
                         if (status.reminder.amount > 0.0) {
@@ -232,7 +234,7 @@ fun RemindersScreen(
     paidConfirmCandidate?.let { rem ->
         LedgerConfirmDialog(
             title = "تسجيل كمصروف؟",
-            message = "أسجّل ${WorkCalculator.formatMoney(rem.amount)} كمصروف شخصي النهارده؟",
+            message = "أسجّل ${WorkCalculator.formatMoney(rem.amount, cur)} كمصروف شخصي النهارده؟",
             confirmText = "نعم، سجّل كمصروف",
             dismissText = "دفع فقط",
             onConfirm = {
@@ -264,6 +266,7 @@ fun RemindersScreen(
 @Composable
 private fun ReminderCard(
     status: ReminderStatus,
+    currency: String,
     isEditing: Boolean,
     onMarkPaid: () -> Unit,
     onEdit: () -> Unit,
@@ -291,7 +294,7 @@ private fun ReminderCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (r.amount > 0.0) "${r.name} — ${WorkCalculator.formatMoney(r.amount)}" else r.name,
+                    text = if (r.amount > 0.0) "${r.name} — ${WorkCalculator.formatMoney(r.amount, currency)}" else r.name,
                     style = MaterialTheme.typography.titleMedium,
                     color = c.textPrimary
                 )

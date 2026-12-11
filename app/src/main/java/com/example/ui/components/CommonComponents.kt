@@ -198,7 +198,8 @@ fun HeroStatsSection(
     grandNet: Double,
     selectedPeriod: ReportPeriod,
     onSelectPeriod: (ReportPeriod) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currency: String = "ج"
 ) {
     val c = LocalLedgerColors.current
     Column(modifier = modifier.fillMaxWidth()) {
@@ -236,13 +237,13 @@ fun HeroStatsSection(
         ) {
             StatSummaryCard(
                 label = "إجمالي الدخل — $periodLabel",
-                value = WorkCalculator.formatMoney(totalIncome),
+                value = WorkCalculator.formatMoney(totalIncome, currency),
                 valueColor = c.gold,
                 modifier = Modifier.weight(1f)
             )
             StatSummaryCard(
                 label = "المصروفات والسُلف — $periodLabel",
-                value = WorkCalculator.formatMoney(totalOutgo),
+                value = WorkCalculator.formatMoney(totalOutgo, currency),
                 valueColor = c.red,
                 modifier = Modifier.weight(1f)
             )
@@ -250,7 +251,7 @@ fun HeroStatsSection(
         Spacer(modifier = Modifier.height(10.dp))
         StatSummaryCard(
             label = "الصافي — $periodLabel",
-            value = WorkCalculator.formatMoney(grandNet),
+            value = WorkCalculator.formatMoney(grandNet, currency),
             valueColor = if (grandNet >= 0) c.green else c.red,
             modifier = Modifier.fillMaxWidth()
         )

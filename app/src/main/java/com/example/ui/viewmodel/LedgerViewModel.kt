@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
@@ -14,6 +15,7 @@ import com.example.data.model.NoteEntity
 import com.example.data.model.ReminderEntity
 import com.example.data.model.ReminderStatus
 import com.example.data.model.ReportPeriod
+import com.example.data.model.WageConfig
 import com.example.data.model.WorkCalculator
 import com.example.data.model.WorkRecordEntity
 import com.example.data.repository.ImportResult
@@ -24,7 +26,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -43,6 +44,7 @@ data class PeriodFilterState(
 )
 
 data class LedgerUiState(
+    val cfg: WageConfig = WageConfig(),
     val filter: PeriodFilterState = PeriodFilterState(),
     val periodStart: String = "",
     val periodEnd: String = "",
@@ -76,7 +78,10 @@ data class LedgerUiState(
 )
 
 class LedgerViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = LedgerRepository(AppDatabase.getInstance(application).appDao())
+    private val repository = LedgerRepository(
+        dao = AppDatabase.getInstance(application).appDao(),
+        prefs = application.getSharedPreferences("sabieh_work_prefs", Context.MODE_PRIVATE)
+    )
 
     private val _filter = MutableStateFlow(PeriodFilterState())
     private val _noteSearchQuery = MutableStateFlow("")
@@ -108,11 +113,12 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     val uiState: StateFlow<LedgerUiState> = combine(
+        repository.wageConfig,
         _filter,
         _noteSearchQuery,
         dataFlow,
         editingFlow
-    ) { filter, noteQuery, data, editing ->
+    ) { cfg, filter, noteQuery, data, editing ->
         val (start, end, noun) = when (filter.period) {
             ReportPeriod.WEEK -> {
                 val (s, e) = WorkCalculator.weekRange(filter.weekDate)
@@ -131,7 +137,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         val filteredWork = data.work
             .filter { it.date in start..end }
             .sortedByDescending { it.date }
-            .map { WorkCalculator.calculate(it) }
+            .map { WorkCalculator.calculate(it, cfg) }
 
         val workIncome = filteredWork.sumOf { it.pay }
         val workExpenses = filteredWork.sumOf { it.record.expenses }
@@ -185,6 +191,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             .sortedWith(compareByDescending<NoteDisplay> { it.note.pin }.thenByDescending { it.note.ts })
 
         LedgerUiState(
+            cfg = cfg,
             filter = filter,
             periodStart = start,
             periodEnd = end,
@@ -221,6 +228,10 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = LedgerUiState()
     )
+
+    fun updateWageConfig(cfg: WageConfig) {
+        repository.updateWageConfig(cfg)
+    }
 
     fun setPeriod(period: ReportPeriod) {
         _filter.value = _filter.value.copy(period = period)
@@ -475,10 +486,10 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             val res = repository.importBackupJson(json)
             val totalAdded = res.addedWork + res.addedTx + res.addedReminders + res.addedDebts + res.addedNotes
             _snackbarEvents.tryEmit(
-                if (totalAdded > 0) {
-                    "تم استرجاع $totalAdded عنصر بنجاح"
-                } else {
-                    "كل البيانات في النسخة موجودة بالفعل"
+                when {
+                    totalAdded > 0 -> "تم استرجاع $totalAdded عنصر بنجاح"
+                    res.updatedConfig -> "تم تحديث إعدادات الأجر والعملة بنجاح"
+                    else -> "كل البيانات في النسخة موجودة بالفعل"
                 }
             )
             Result.success(res)

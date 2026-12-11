@@ -267,6 +267,10 @@ fun SaBiehWorkApp(
                                     onStartEditWork = viewModel::startEditWork,
                                     onCancelEditWork = viewModel::cancelEditWork,
                                     onDeleteWork = viewModel::deleteWorkRecord,
+                                    onUpdateWageConfig = { cfg ->
+                                        viewModel.updateWageConfig(cfg)
+                                        viewModel.emitMessage("تم تحديث إعدادات الأجر والعملة")
+                                    },
                                     onOpenReminders = { showReminders = true }
                                 )
 

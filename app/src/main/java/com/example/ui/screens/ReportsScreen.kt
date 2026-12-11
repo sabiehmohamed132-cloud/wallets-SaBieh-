@@ -73,6 +73,7 @@ fun ReportsScreen(
     modifier: Modifier = Modifier
 ) {
     val c = LocalLedgerColors.current
+    val cur = uiState.cfg.cur
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -275,7 +276,7 @@ fun ReportsScreen(
                     )
                     StatSummaryCard(
                         label = "صافي الشغل — ${uiState.periodNoun}",
-                        value = WorkCalculator.formatMoney(uiState.workNet),
+                        value = WorkCalculator.formatMoney(uiState.workNet, cur),
                         valueColor = c.green,
                         modifier = Modifier.weight(1f)
                     )
@@ -287,13 +288,13 @@ fun ReportsScreen(
                 ) {
                     StatSummaryCard(
                         label = "مصروفات الشغل",
-                        value = WorkCalculator.formatMoney(uiState.workExpenses),
+                        value = WorkCalculator.formatMoney(uiState.workExpenses, cur),
                         valueColor = c.red,
                         modifier = Modifier.weight(1f)
                     )
                     StatSummaryCard(
                         label = "سُلف وخصومات",
-                        value = WorkCalculator.formatMoney(uiState.workAdvances),
+                        value = WorkCalculator.formatMoney(uiState.workAdvances, cur),
                         valueColor = c.red,
                         modifier = Modifier.weight(1f)
                     )
@@ -305,13 +306,13 @@ fun ReportsScreen(
                 ) {
                     StatSummaryCard(
                         label = "دخل إضافي",
-                        value = WorkCalculator.formatMoney(uiState.extraIncome),
+                        value = WorkCalculator.formatMoney(uiState.extraIncome, cur),
                         valueColor = c.green,
                         modifier = Modifier.weight(1f)
                     )
                     StatSummaryCard(
                         label = "مصاريف شخصية",
-                        value = WorkCalculator.formatMoney(uiState.personalExpenses),
+                        value = WorkCalculator.formatMoney(uiState.personalExpenses, cur),
                         valueColor = c.red,
                         modifier = Modifier.weight(1f)
                     )
@@ -319,7 +320,7 @@ fun ReportsScreen(
 
                 StatSummaryCard(
                     label = "الصافي الكلي (شغل + إضافي − شخصي)",
-                    value = WorkCalculator.formatMoney(uiState.grandNet),
+                    value = WorkCalculator.formatMoney(uiState.grandNet, cur),
                     valueColor = c.goldBright,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -347,7 +348,7 @@ fun ReportsScreen(
                                     color = c.textPrimary
                                 )
                                 Text(
-                                    text = WorkCalculator.formatMoney(cat.amount),
+                                    text = WorkCalculator.formatMoney(cat.amount, cur),
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = PlusJakartaFontFamily),
                                     color = c.red
                                 )

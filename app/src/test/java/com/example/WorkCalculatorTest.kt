@@ -53,8 +53,8 @@ class WorkCalculatorTest {
     @Test
     fun `note checklist serialization and plain text preview work`() {
         val items = listOf(
-            com.example.data.model.ChecklistItem("مهمة 1", false),
-            com.example.data.model.ChecklistItem("مهمة 2", true)
+            com.example.data.model.ChecklistItem("مهمة 1", 150.0, false),
+            com.example.data.model.ChecklistItem("مهمة 2", 0.0, true)
         )
         val json = WorkCalculator.serializeChecklistItems(items)
         val parsed = WorkCalculator.parseChecklistItems(json)
@@ -71,5 +71,41 @@ class WorkCalculatorTest {
             ts = 1700000000000L
         )
         assertEquals("سطر أول\nسطر ثاني", WorkCalculator.notePlainText(textNote))
+    }
+
+    @Test
+    fun `custom wage config calculates pay accurately`() {
+        val cfg = com.example.data.model.WageConfig(
+            day = 400.0,
+            hrs = 8.0,
+            otRate = 60.0,
+            blkH = 0.0,
+            blk = 0.0,
+            cur = "ريال"
+        )
+        val calc = WorkCalculator.calculate(
+            WorkRecordEntity("4", "2026-12-10", "08:00", "18:00", 0.0, 0.0, "", ""),
+            cfg = cfg
+        )
+        assertEquals(600, calc.totalMinutes)
+        assertEquals(120, calc.extraMinutes)
+        assertEquals(520.0, calc.pay, 0.01)
+    }
+
+    @Test
+    fun `extract checklist amounts parses arabic digits and done markers`() {
+        val input = listOf(
+            com.example.data.model.ChecklistItem("إيجار ١٥٠٠ [v]", 0.0, false),
+            com.example.data.model.ChecklistItem("مواصلات 45.5", 0.0, false),
+            com.example.data.model.ChecklistItem("   ---   ", 0.0, false)
+        )
+        val extracted = WorkCalculator.extractChecklistAmounts(input)
+        assertEquals(2, extracted.size)
+        assertEquals("إيجار", extracted[0].text)
+        assertEquals(1500.0, extracted[0].amount, 0.01)
+        assertEquals(true, extracted[0].done)
+        assertEquals("مواصلات", extracted[1].text)
+        assertEquals(45.5, extracted[1].amount, 0.01)
+        assertEquals(false, extracted[1].done)
     }
 }

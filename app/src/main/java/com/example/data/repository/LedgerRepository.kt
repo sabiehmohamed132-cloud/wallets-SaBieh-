@@ -1,13 +1,18 @@
 package com.example.data.repository
 
+import android.content.SharedPreferences
 import com.example.data.local.AppDao
 import com.example.data.model.DebtEntity
 import com.example.data.model.MoneyTxEntity
 import com.example.data.model.NoteEntity
 import com.example.data.model.ReminderEntity
+import com.example.data.model.WageConfig
 import com.example.data.model.WorkCalculator
 import com.example.data.model.WorkRecordEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,21 +20,82 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.max
 
 data class ImportResult(
     val addedWork: Int,
     val addedTx: Int,
     val addedReminders: Int,
     val addedDebts: Int,
-    val addedNotes: Int = 0
+    val addedNotes: Int = 0,
+    val updatedConfig: Boolean = false
 )
 
-class LedgerRepository(private val dao: AppDao) {
+class LedgerRepository(
+    private val dao: AppDao,
+    private val prefs: SharedPreferences? = null
+) {
+    private val _wageConfig = MutableStateFlow(loadWageConfig())
+    val wageConfig: StateFlow<WageConfig> = _wageConfig.asStateFlow()
+
     val workRecords: Flow<List<WorkRecordEntity>> = dao.observeWorkRecords()
     val transactions: Flow<List<MoneyTxEntity>> = dao.observeTransactions()
     val reminders: Flow<List<ReminderEntity>> = dao.observeReminders()
     val debts: Flow<List<DebtEntity>> = dao.observeDebts()
     val notes: Flow<List<NoteEntity>> = dao.observeNotes()
+
+    private fun loadWageConfig(): WageConfig {
+        val raw = prefs?.getString(KEY_WAGE_CFG, null) ?: return WageConfig()
+        return try {
+            parseWageConfig(JSONObject(raw), WageConfig())
+        } catch (_: Exception) {
+            WageConfig()
+        }
+    }
+
+    private fun parseWageConfig(obj: JSONObject, base: WageConfig): WageConfig {
+        val day = obj.optDouble("day", base.day).takeIf { !it.isNaN() } ?: base.day
+        val hrs = obj.optDouble("hrs", base.hrs).takeIf { !it.isNaN() } ?: base.hrs
+        val otRate = obj.optDouble("otRate", base.otRate).takeIf { !it.isNaN() } ?: base.otRate
+        val blkH = obj.optDouble("blkH", base.blkH).takeIf { !it.isNaN() } ?: base.blkH
+        val blk = obj.optDouble("blk", base.blk).takeIf { !it.isNaN() } ?: base.blk
+        val cur = obj.optString("cur", base.cur)
+        return normalizeWageConfig(
+            WageConfig(
+                day = day,
+                hrs = hrs,
+                otRate = otRate,
+                blkH = blkH,
+                blk = blk,
+                cur = cur
+            )
+        )
+    }
+
+    private fun normalizeWageConfig(cfg: WageConfig): WageConfig {
+        return WageConfig(
+            day = max(0.0, cfg.day),
+            hrs = if (cfg.hrs > 0.0) cfg.hrs else 9.0,
+            otRate = max(0.0, cfg.otRate),
+            blkH = max(0.0, cfg.blkH),
+            blk = max(0.0, cfg.blk),
+            cur = cfg.cur.trim().take(8).ifBlank { "ج" }
+        )
+    }
+
+    fun updateWageConfig(cfg: WageConfig) {
+        val normalized = normalizeWageConfig(cfg)
+        _wageConfig.value = normalized
+        val json = JSONObject().apply {
+            put("day", normalized.day)
+            put("hrs", normalized.hrs)
+            put("otRate", normalized.otRate)
+            put("blkH", normalized.blkH)
+            put("blk", normalized.blk)
+            put("cur", normalized.cur)
+        }.toString()
+        prefs?.edit()?.putString(KEY_WAGE_CFG, json)?.apply()
+    }
 
     suspend fun upsertWorkRecord(record: WorkRecordEntity) = dao.upsertWorkRecord(record)
     suspend fun deleteWorkRecord(id: String) = dao.deleteWorkRecord(id)
@@ -54,18 +120,21 @@ class LedgerRepository(private val dao: AppDao) {
         dao.clearNotes()
     }
 
-    suspend fun exportWorkCsvAll(): String = buildWorkCsv(workRecords.first())
+    suspend fun exportWorkCsvAll(): String = buildWorkCsv(workRecords.first(), _wageConfig.value)
 
     suspend fun exportMoneyCsvAll(): String = buildMoneyCsv(transactions.first())
 
-    fun buildWorkCsv(records: List<WorkRecordEntity>): String {
+    fun buildWorkCsv(
+        records: List<WorkRecordEntity>,
+        cfg: WageConfig = _wageConfig.value
+    ): String {
         val header = listOf(
             "Date", "Day", "Start", "End", "Hours", "Overtime",
             "Pay", "Expenses", "Advances", "Expense details", "Note"
         )
         val rows = mutableListOf(header)
         records.forEach { r ->
-            val c = WorkCalculator.calculate(r)
+            val c = WorkCalculator.calculate(r, cfg)
             rows.add(
                 listOf(
                     r.date,
@@ -117,6 +186,7 @@ class LedgerRepository(private val dao: AppDao) {
         val rems = reminders.first()
         val dts = debts.first()
         val nts = notes.first()
+        val cfg = _wageConfig.value
 
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -190,6 +260,14 @@ class LedgerRepository(private val dao: AppDao) {
                     })
                 }
             })
+            put("cfg", JSONObject().apply {
+                put("day", cfg.day)
+                put("hrs", cfg.hrs)
+                put("otRate", cfg.otRate)
+                put("blkH", cfg.blkH)
+                put("blk", cfg.blk)
+                put("cur", cfg.cur)
+            })
         }
         return root.toString(2)
     }
@@ -201,6 +279,7 @@ class LedgerRepository(private val dao: AppDao) {
         var remArr = JSONArray()
         var debtsArr = JSONArray()
         var notesArr = JSONArray()
+        var cfgObj: JSONObject? = null
 
         if (trimmed.startsWith("[")) {
             recordsArr = JSONArray(trimmed)
@@ -211,6 +290,7 @@ class LedgerRepository(private val dao: AppDao) {
             remArr = obj.optJSONArray("rem") ?: JSONArray()
             debtsArr = obj.optJSONArray("debts") ?: JSONArray()
             notesArr = obj.optJSONArray("notes") ?: JSONArray()
+            cfgObj = obj.optJSONObject("cfg")
         }
 
         val existingRecIds = workRecords.first().map { it.id }.toSet()
@@ -329,12 +409,23 @@ class LedgerRepository(private val dao: AppDao) {
         if (newDebts.isNotEmpty()) dao.insertDebts(newDebts)
         if (newNotes.isNotEmpty()) dao.insertNotes(newNotes)
 
+        var updatedCfg = false
+        if (cfgObj != null) {
+            updateWageConfig(parseWageConfig(cfgObj, _wageConfig.value))
+            updatedCfg = true
+        }
+
         return ImportResult(
             addedWork = newRecords.size,
             addedTx = newTxs.size,
             addedReminders = newRems.size,
             addedDebts = newDebts.size,
-            addedNotes = newNotes.size
+            addedNotes = newNotes.size,
+            updatedConfig = updatedCfg
         )
+    }
+
+    companion object {
+        private const val KEY_WAGE_CFG = "sabieh_work_cfg"
     }
 }

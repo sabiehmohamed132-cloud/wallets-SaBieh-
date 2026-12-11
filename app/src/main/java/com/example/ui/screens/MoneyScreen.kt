@@ -68,6 +68,7 @@ fun MoneyScreen(
     modifier: Modifier = Modifier
 ) {
     val c = LocalLedgerColors.current
+    val cur = uiState.cfg.cur
     val editing = uiState.editingTx
 
     var txType by remember { mutableStateOf("out") }
@@ -106,13 +107,13 @@ fun MoneyScreen(
             ) {
                 StatSummaryCard(
                     label = "دخل إضافي — ${uiState.periodNoun}",
-                    value = WorkCalculator.formatMoney(uiState.extraIncome),
+                    value = WorkCalculator.formatMoney(uiState.extraIncome, cur),
                     valueColor = c.green,
                     modifier = Modifier.weight(1f)
                 )
                 StatSummaryCard(
                     label = "مصاريف شخصية — ${uiState.periodNoun}",
-                    value = WorkCalculator.formatMoney(uiState.personalExpenses),
+                    value = WorkCalculator.formatMoney(uiState.personalExpenses, cur),
                     valueColor = c.red,
                     modifier = Modifier.weight(1f)
                 )
@@ -199,7 +200,7 @@ fun MoneyScreen(
                     LedgerTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = "المبلغ (جنيه)",
+                        label = "المبلغ ($cur)",
                         placeholder = "0.00",
                         keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.weight(1f),
@@ -365,6 +366,7 @@ fun MoneyScreen(
             items(uiState.filteredTransactions, key = { it.id }) { tx ->
                 TransactionCard(
                     tx = tx,
+                    currency = cur,
                     isEditing = editing?.id == tx.id,
                     onEdit = { onStartEditTx(tx) },
                     onDelete = { deleteCandidate = tx }
@@ -376,7 +378,7 @@ fun MoneyScreen(
     deleteCandidate?.let { tx ->
         LedgerConfirmDialog(
             title = "حذف الحركة",
-            message = "تحذف حركة «${tx.category}» بقيمة ${WorkCalculator.formatMoney(tx.amount)}؟",
+            message = "تحذف حركة «${tx.category}» بقيمة ${WorkCalculator.formatMoney(tx.amount, cur)}؟",
             confirmText = "حذف",
             isDestructive = true,
             onConfirm = {
@@ -391,6 +393,7 @@ fun MoneyScreen(
 @Composable
 private fun TransactionCard(
     tx: MoneyTxEntity,
+    currency: String,
     isEditing: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -441,7 +444,7 @@ private fun TransactionCard(
                 }
             }
             Text(
-                text = WorkCalculator.formatMoney(tx.amount),
+                text = WorkCalculator.formatMoney(tx.amount, currency),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = PlusJakartaFontFamily,
                     fontWeight = FontWeight.Bold
